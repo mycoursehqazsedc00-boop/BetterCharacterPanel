@@ -36,6 +36,7 @@ BCP_CM_ITEM_SCORE = BCP_CM_ITEM_SCORE or "Item Score"
 BCP_CM_GEAR_SCORE = BCP_CM_GEAR_SCORE or "Gear Score"
 BCP_CM_GEAR_SUMMARY = BCP_CM_GEAR_SUMMARY or "Gear Summary"
 BCP_CM_AVG_ILVL = BCP_CM_AVG_ILVL or "Average item level"
+BCP_CM_OVERALL_ILVL = BCP_CM_OVERALL_ILVL or "Overall iLvl (incl. bags)"
 BCP_CM_AVG_DURABILITY = BCP_CM_AVG_DURABILITY or "Average durability"
 BCP_CM_LOWEST_DURABILITY = BCP_CM_LOWEST_DURABILITY or "Lowest durability"
 BCP_CM_REPAIR_COST = BCP_CM_REPAIR_COST or "Estimated repair cost"
@@ -427,6 +428,13 @@ function M:ShowGearTooltip(frame, unit)
         GameTooltip:AddDoubleLine(BCP_CM_AVG_ILVL, string.format("%.1f", avg), 1, 1, 1, 1, 1, 1)
     end
 
+    if unit == "player" and CLASSIC_API_VERSION ~= nil and type(GetAverageItemLevel) == "function" then
+        local okOverall, overall = pcall(GetAverageItemLevel)
+        if okOverall and overall and overall > 0 then
+            GameTooltip:AddDoubleLine(BCP_CM_OVERALL_ILVL, string.format("%.1f", overall), 1, 1, 1, 0.7, 0.9, 1)
+        end
+    end
+
     if BCPGearScore then
         local okScore, gearScore = pcall(BCPGearScore.GetTotalScore, BCPGearScore, unit)
 
@@ -530,15 +538,9 @@ end
 -- =   SuperWoW: /bcp export [target]  =
 -- =====================================
 
-function M:ExportGear(unit)
-    if not ExportFile then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffff5555BCP:|r " .. BCP_CM_EXPORT_MISSING)
-        return
-    end
-
+function M:BuildGearText(unit)
     if unit ~= "player" and not UnitIsPlayer(unit) then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffff5555BCP:|r " .. BCP_CM_EXPORT_NO_UNIT)
-        return
+        return nil
     end
 
     local unitName = UnitName(unit) or "Unknown"
@@ -592,15 +594,50 @@ function M:ExportGear(unit)
         end
     end
 
+    return table.concat(lines, "\n"), unitName
+end
+
+function M:ExportGear(unit)
+    if not ExportFile then
+        DEFAULT_CHAT_FRAME:AddMessage("|cffff5555BCP:|r " .. BCP_CM_EXPORT_MISSING)
+        return
+    end
+
+    local text, unitName = self:BuildGearText(unit)
+    if not text then
+        DEFAULT_CHAT_FRAME:AddMessage("|cffff5555BCP:|r " .. BCP_CM_EXPORT_NO_UNIT)
+        return
+    end
+
     local safeName = string.gsub(unitName, "[^%w]", "")
     local stamp = date and date("%Y%m%d_%H%M%S") or "gear"
     local fileName = "BCP_" .. safeName .. "_" .. stamp
 
-    local okExport, err = pcall(ExportFile, fileName, table.concat(lines, "\n"))
+    local okExport, err = pcall(ExportFile, fileName, text)
     if okExport then
         DEFAULT_CHAT_FRAME:AddMessage("|cff44ee44BCP:|r " .. BCP_CM_EXPORT_DONE .. " " .. fileName .. ".txt")
     else
         DEFAULT_CHAT_FRAME:AddMessage("|cffff5555BCP:|r Export failed: " .. tostring(err))
+    end
+end
+
+function M:CopyGear(unit)
+    if not CopyToClipboard then
+        DEFAULT_CHAT_FRAME:AddMessage("|cffff5555BCP:|r Clipboard copy requires ClassicAPI (CopyToClipboard not found).")
+        return
+    end
+
+    local text, unitName = self:BuildGearText(unit)
+    if not text then
+        DEFAULT_CHAT_FRAME:AddMessage("|cffff5555BCP:|r " .. BCP_CM_EXPORT_NO_UNIT)
+        return
+    end
+
+    local okCopy, err = pcall(CopyToClipboard, text)
+    if okCopy then
+        DEFAULT_CHAT_FRAME:AddMessage("|cff44ee44BCP:|r Copied gear summary for " .. unitName .. " to clipboard.")
+    else
+        DEFAULT_CHAT_FRAME:AddMessage("|cffff5555BCP:|r Copy failed: " .. tostring(err))
     end
 end
 
@@ -681,10 +718,41 @@ function M:CaptureInspectSnapshot(unit, missingCount, equippedItems)
     }
 
     if VRB and type(VRB.GetUnitSpecScores) == "function" then
-        local okVrb, scores = pcall(VRB.GetUnitSpecScores, VRB, unit)
+        local okVrb, scores = pcall(VRB.GetUnitSpecScores, VRB, unit, equippedItems)
         if okVrb and scores and table.getn(scores) > 0 then
             snap.vrbScores = scores
         end
+    end
+
+    if (not classToken or classToken == "") and string.sub(tostring(key), 1, 2) == "0x" and C_PlayerInfo and C_PlayerInfo.RequestLoadPlayerDataByGUID then
+        if not self._playerLoadFrame then
+            local lf = CreateFrame("Frame")
+            lf:RegisterEvent("PLAYER_DATA_LOAD_RESULT")
+            lf:SetScript("OnEvent", function()
+                if event == "PLAYER_DATA_LOAD_RESULT" and arg2 and arg1 then
+                    local pendingSnap = M.InspectSnapshots and M.InspectSnapshots[arg1]
+                    if pendingSnap and type(GetPlayerInfoByGUID) == "function" then
+                        local _, cls, _, _, _, pName = GetPlayerInfoByGUID(arg1)
+                        if cls and cls ~= "" then
+                            pendingSnap.classToken = cls
+                        end
+                        if pName and pName ~= "" then
+                            pendingSnap.name = pName
+                        end
+                        if VRB and type(VRB.GetUnitSpecScores) == "function" and pendingSnap.lastUnit and UnitExists(pendingSnap.lastUnit) then
+                            local okVrb, scores = pcall(VRB.GetUnitSpecScores, VRB, pendingSnap.lastUnit, pendingSnap.equippedItems)
+                            if okVrb and scores and table.getn(scores) > 0 then
+                                pendingSnap.vrbScores = scores
+                            end
+                        end
+                    end
+                end
+            end)
+            self._playerLoadFrame = lf
+        end
+        snap.lastUnit = unit
+        snap.equippedItems = equippedItems
+        pcall(C_PlayerInfo.RequestLoadPlayerDataByGUID, key)
     end
 
     self.InspectSnapshots[key] = snap
@@ -789,6 +857,19 @@ function M:PrintPerfStatus()
         DEFAULT_CHAT_FRAME:AddMessage(string.format("  Memory: BCP=%.1f KB | BCS=%.1f KB | VRB=%.1f KB",
             memBCP, memBCS, memVRB))
     end
+
+    if C_AddOnProfiler and type(C_AddOnProfiler.GetAddOnMetric) == "function" and Enum and Enum.AddOnProfilerMetric then
+        local recentMetric = Enum.AddOnProfilerMetric.RecentAverageTime or 1
+        local peakMetric = Enum.AddOnProfilerMetric.PeakTime or 4
+        local ok1, cpuBCP = pcall(C_AddOnProfiler.GetAddOnMetric, "BetterCharacterPanel", recentMetric)
+        local ok2, cpuBCS = pcall(C_AddOnProfiler.GetAddOnMetric, "BetterCharacterStats", recentMetric)
+        local ok3, cpuVRB = pcall(C_AddOnProfiler.GetAddOnMetric, "VanillaRatingBuster", recentMetric)
+        local ok4, peakBCP = pcall(C_AddOnProfiler.GetAddOnMetric, "BetterCharacterPanel", peakMetric)
+        if ok1 and ok2 and ok3 then
+            DEFAULT_CHAT_FRAME:AddMessage(string.format("  CPU (avg ms/tick): BCP=%.3f (peak %.2f) | BCS=%.3f | VRB=%.3f",
+                cpuBCP or 0, (ok4 and peakBCP) or 0, cpuBCS or 0, cpuVRB or 0))
+        end
+    end
 end
 
 function M:InspectTargetSummary()
@@ -798,6 +879,14 @@ function M:InspectTargetSummary()
     end
 
     local name = UnitName("target") or "Unknown"
+    local equippedItems = nil
+    if GetEquippedItems then
+        local okItems, res = pcall(GetEquippedItems, "target")
+        if okItems and res then
+            equippedItems = res
+        end
+    end
+
     local okAvg, avgIlvl = pcall(self.GetAverageItemLevel, self, "target")
     local okScore, gs = false, nil
     if BCPGearScore then
@@ -809,7 +898,7 @@ function M:InspectTargetSummary()
         return
     end
 
-    self:CaptureInspectSnapshot("target", 0, nil)
+    self:CaptureInspectSnapshot("target", 0, equippedItems)
 
     DEFAULT_CHAT_FRAME:AddMessage(string.format("|cff44ee44BCP Inspect [%s]:|r Avg iLvl = %s | Gear Score = %s",
         name,
@@ -817,7 +906,7 @@ function M:InspectTargetSummary()
         (okScore and gs) and string.format("%.1f", gs) or "?"))
 
     if VRB and type(VRB.GetUnitSpecScores) == "function" then
-        local okVrb, scores = pcall(VRB.GetUnitSpecScores, VRB, "target")
+        local okVrb, scores = pcall(VRB.GetUnitSpecScores, VRB, "target", equippedItems)
         if okVrb and scores and table.getn(scores) > 0 then
             local parts = {}
             for i = 1, table.getn(scores) do
@@ -839,6 +928,16 @@ function M:HandleSlash(msg)
 
     if msg == "export target" then
         self:ExportGear("target")
+        return true
+    end
+
+    if msg == "copy" then
+        self:CopyGear("player")
+        return true
+    end
+
+    if msg == "copy target" then
+        self:CopyGear("target")
         return true
     end
 

@@ -468,6 +468,7 @@ local EXTRA_GAME_TOOLTIP_HOOKS = {
 		return nil
 	end },
 	{ "SetSendMailItem", nil },
+	{ "SetItemByID", function(id) return id and ("item:" .. tostring(id)) or nil end },
 }
 
 for _, entry in ipairs(EXTRA_GAME_TOOLTIP_HOOKS) do
@@ -476,6 +477,17 @@ end
 
 HookHyperlinkTooltip(GameTooltip)
 HookHyperlinkTooltip(ItemRefTooltip)
+
+if AtlasLootTooltip and AtlasLootTooltip.HasScript and AtlasLootTooltip:HasScript("OnTooltipSetItem") and AtlasLootTooltip.HookScript then
+	AtlasLootTooltip:HookScript("OnTooltipSetItem", function()
+		if this and this.GetItem then
+			local okGet, _, link = pcall(this.GetItem, this)
+			if okGet and link then
+				AddItemScoreLineForLink(link, this)
+			end
+		end
+	end)
+end
 
 for _, compareName in ipairs({ "ShoppingTooltip1", "ShoppingTooltip2" }) do
 	local compareTooltip = getglobal(compareName)

@@ -935,13 +935,46 @@ local function BCP_GUIDFallbackOnUpdate()
     end
 end
 
+local function BCP_UpdateGuidEventTargets(inspectUnit)
+    if not BCP_GUIDFallbackFrame.bcpUsingGuidEvent or not BCP_GUIDFallbackFrame.RegisterGUIDEvent or type(UnitGUID) ~= "function" then
+        return
+    end
+    local okP, pGuid = pcall(UnitGUID, "player")
+    if not okP or not pGuid or pGuid == "" then
+        return
+    end
+    if inspectUnit and inspectUnit ~= "player" and UnitExists(inspectUnit) then
+        local okI, iGuid = pcall(UnitGUID, inspectUnit)
+        if okI and iGuid and iGuid ~= "" and iGuid ~= pGuid then
+            pcall(BCP_GUIDFallbackFrame.RegisterGUIDEvent, BCP_GUIDFallbackFrame, "UNIT_INVENTORY_CHANGED", pGuid, iGuid)
+            return
+        end
+    end
+    pcall(BCP_GUIDFallbackFrame.RegisterGUIDEvent, BCP_GUIDFallbackFrame, "UNIT_INVENTORY_CHANGED", pGuid)
+end
+
+BCP_GUIDFallbackFrame:RegisterEvent("PLAYER_LOGIN")
 BCP_GUIDFallbackFrame:RegisterEvent("UNIT_INVENTORY_CHANGED")
 BCP_GUIDFallbackFrame:SetScript("OnEvent", function()
+    if event == "PLAYER_LOGIN" then
+        if BCP_GUIDFallbackFrame.RegisterGUIDEvent and type(UnitGUID) == "function" then
+            local okGuid, pGuid = pcall(UnitGUID, "player")
+            if okGuid and pGuid and pGuid ~= "" then
+                local okReg = pcall(BCP_GUIDFallbackFrame.RegisterGUIDEvent, BCP_GUIDFallbackFrame, "UNIT_INVENTORY_CHANGED", pGuid)
+                if okReg then
+                    BCP_GUIDFallbackFrame:UnregisterEvent("UNIT_INVENTORY_CHANGED")
+                    BCP_GUIDFallbackFrame.bcpUsingGuidEvent = true
+                end
+            end
+        end
+        return
+    end
+
     if event ~= "UNIT_INVENTORY_CHANGED" or arg1 == nil then
         return
     end
 
-    if arg1 ~= "player" then
+    if BCP_GUIDFallbackFrame.bcpUsingGuidEvent or arg1 ~= "player" then
         local ok, isPlayer = pcall(UnitIsUnit, "player", arg1)
         if ok and isPlayer then
             BCP_GUIDFallbackPendingPlayer = true
@@ -952,7 +985,7 @@ BCP_GUIDFallbackFrame:SetScript("OnEvent", function()
 
     if InspectPaperDollFrame and InspectPaperDollFrame:IsVisible() then
         local inspectUnit = (InspectFrame and InspectFrame.unit and InspectFrame.unit ~= "") and InspectFrame.unit or "target"
-        if arg1 ~= inspectUnit then
+        if BCP_GUIDFallbackFrame.bcpUsingGuidEvent or arg1 ~= inspectUnit then
             local ok, isInspect = pcall(UnitIsUnit, inspectUnit, arg1)
             if ok and isInspect then
                 BCP_GUIDFallbackPendingInspect = true
@@ -990,8 +1023,10 @@ function InspectPaperDollFrame_OnShow()
         InspectModelRotateRightButton:Hide()
     end
 
+    local inspectUnit = BCP_GetInspectUnit()
+    BCP_UpdateGuidEventTargets(inspectUnit)
     BCP_GetActiveSkin():OnInspectShow()
-    BCP_Refresh(BCP_GetInspectUnit(), "BCP_Inspect_")
+    BCP_Refresh(inspectUnit, "BCP_Inspect_")
 end
 
 local BCP_InspectTargetFrame = CreateFrame("Frame")
@@ -1014,6 +1049,7 @@ BCP_InspectTargetFrame:SetScript("OnEvent", function()
     if InspectPaperDollFrame and InspectPaperDollFrame:IsVisible() then
         local inspectUnit = BCP_GetInspectUnit()
         if UnitExists(inspectUnit) and UnitIsPlayer(inspectUnit) then
+            BCP_UpdateGuidEventTargets(inspectUnit)
             BCP_Refresh(inspectUnit, "BCP_Inspect_")
         end
     end
