@@ -190,6 +190,12 @@ end
 function skin:OnCharacterFrameHide()
     if originalFrameSaved then
         RestoreOriginals()
+    elseif BCPPFUIUnifiedBackdrop then
+        BCPPFUIUnifiedBackdrop:Hide()
+    end
+
+    if BCP then
+        BCP:Hide()
     end
 end
 
@@ -228,6 +234,10 @@ end
 -- ==============================
 function skin:OnPaperDollShow()
     local cfg = self.Config
+
+    if BCP then
+        BCP:Show()
+    end
 
     if not originalFrameSaved and CharacterFrame and CharacterFrame.backdrop and CharacterFrameCloseButton then
         SaveOriginals()

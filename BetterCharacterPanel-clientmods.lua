@@ -353,7 +353,7 @@ function M:RefreshSlotDurability(unit, prefix)
         if slotFrame then
             local text = ""
 
-            if enabled then
+            if enabled and not (BCP_IS_USING_PFUI and slotFrame.durabilityText and slotFrame.durabilityText:IsShown()) then
                 local cur, max = GetInventoryItemDurability(info.slotId)
 
                 if cur and max and max > 0 and cur < max then
